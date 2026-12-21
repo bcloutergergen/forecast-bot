@@ -64,7 +64,16 @@ def main(argv=None) -> int:
         import json
         import urllib.parse
         site = Metaculus()
-        for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
+        for post_id in [t.strip() for t in args.tournaments.split(",") if t.strip().isdigit()]:
+            post = _call(f"{METACULUS}/posts/{post_id}/", site.headers)
+            group = post.get("group_of_questions") or {}
+            subs = group.get("questions") or ([post["question"]] if post.get("question") else [])
+            print(f"DETAIL {post_id} {post.get('title')} keys {sorted(post.keys())}")
+            for holder, label in ((group, "group"), (subs[0] if subs else {}, "first sub"), (subs[-1] if subs else {}, "last sub")):
+                for text in ("description", "resolution_criteria", "fine_print"):
+                    print(f"  {label} {text}: " + " ".join(str(holder.get(text) or "").split())[:3000])
+                print(f"  {label} resolution: {holder.get('resolution')} label {holder.get('label')} keys {sorted(holder.keys())}")
+        for name in [t.strip() for t in args.tournaments.split(",") if t.strip() and not t.strip().isdigit()]:
             query = urllib.parse.urlencode({"tournaments": name, "limit": 50, "with_cp": "false",
                                             "include_descriptions": "true"})
             page = _call(f"{METACULUS}/posts/?{query}", site.headers)
