@@ -1,6 +1,6 @@
 """Recent headlines for a question, from free public sources. No key, no model call.
 
-GDELT's open article search is tried first, then Google News's public RSS feed. Either can fail or
+Google News's public RSS feed is tried first, then GDELT's open article search. Either can fail or
 return nothing; the forecast then runs on the question text alone.
 """
 from __future__ import annotations
@@ -75,16 +75,16 @@ def headlines(title: str, limit: int = 12, get=_get) -> str:
     if not words:
         return "No news search was possible for this question."
     lines: list[str] = []
-    try:
-        q = urllib.parse.urlencode({"query": " ".join(words[:4]), "mode": "artlist", "format": "json",
-                                    "maxrecords": str(limit), "sort": "datedesc", "timespan": "1m"})
-        lines = parse_gdelt(get(f"https://api.gdeltproject.org/api/v2/doc/doc?{q}"))
+    try:                                               # relevance-ranked, so it goes first
+        q = urllib.parse.urlencode({"q": " ".join(words) + " when:30d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        lines = parse_rss(get(f"https://news.google.com/rss/search?{q}"))
     except Exception:
         lines = []
     if len(lines) < 3:
         try:
-            q = urllib.parse.urlencode({"q": " ".join(words) + " when:30d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
-            lines = parse_rss(get(f"https://news.google.com/rss/search?{q}")) or lines
+            q = urllib.parse.urlencode({"query": " ".join(words[:4]) + " sourcelang:english", "mode": "artlist",
+                                        "format": "json", "maxrecords": str(limit), "sort": "datedesc", "timespan": "1m"})
+            lines = parse_gdelt(get(f"https://api.gdeltproject.org/api/v2/doc/doc?{q}")) or lines
         except Exception:
             pass
     if not lines:

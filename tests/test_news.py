@@ -13,7 +13,7 @@ class NewsTest(unittest.TestCase):
         self.assertNotIn("the", [w.lower() for w in words])
         self.assertLessEqual(len(words), 6)
 
-    def test_gdelt_then_rss_fallback(self):
+    def test_rss_first_and_enough(self):
         rss = (b"<rss><channel><item><title>Rate cut expected</title><pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate>"
                b"<source>Example Wire</source></item></channel></rss>")
         calls = []
@@ -24,13 +24,15 @@ class NewsTest(unittest.TestCase):
                 return b"not json"
             return rss
         text = news.headlines("Will the Bank of Canada cut rates?", get=get)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 2)                # one headline is too few, so the second source is asked
+        self.assertIn("news.google.com", calls[0])
         self.assertIn("14 Dec 2026 | Example Wire | Rate cut expected", text)
 
     def test_gdelt_lines_and_duplicates(self):
         arts = [{"title": "Same story", "domain": "a.example", "seendate": "20261214T100000Z"}] * 3 + \
                [{"title": f"Story {i}", "domain": "b.example", "seendate": "20261213T100000Z"} for i in range(3)]
-        text = news.headlines("Canada election", get=lambda url, timeout=25: json.dumps({"articles": arts}).encode())
+        text = news.headlines("Canada election", get=lambda url, timeout=25: (
+            b"<rss/>" if "google" in url else json.dumps({"articles": arts}).encode()))
         self.assertEqual(text.count("Same story"), 1)
         self.assertIn("2026-12-14 | a.example | Same story", text)
 

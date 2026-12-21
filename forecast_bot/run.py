@@ -43,6 +43,15 @@ def main(argv=None) -> int:
         print(f"model keys present: {routes or 'none'}")
         base = (os.environ.get("FREE_BASE_URL") or os.environ.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1")
         print(f"free models the bot would pick: {free_models(base)}")
+        try:
+            from .clients import _call
+            rows = [(m.get("created") or 0, m.get("context_length") or 0, m["id"])
+                    for m in _call(base.rstrip("/") + "/models", {}, timeout=40).get("data", [])
+                    if str((m.get("pricing") or {}).get("prompt")) in ("0", "0.0")]
+            print("all free models (id, context, created): " +
+                  "; ".join(f"{i} {c} {dt.date.fromtimestamp(t).isoformat()}" for t, c, i in sorted(rows, reverse=True)))
+        except Exception as err:
+            print(f"model list unavailable: {err}")
         return 0
 
     site, ask = Metaculus(), make_llm()
