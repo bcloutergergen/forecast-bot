@@ -200,7 +200,8 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
 
     def ask(prompt: str) -> str:
         last = None
-        order = routes[turn[0] % len(routes):] + routes[:turn[0] % len(routes)] if rotate else routes
+        start = turn[0] % min(3, len(routes)) if rotate else 0     # share the work among the three best only
+        order = routes[start:] + routes[:start]
         turn[0] += 1
         for base_url, key, name in order:
             for attempt in (1, 2):
