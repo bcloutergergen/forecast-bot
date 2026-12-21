@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import os
 import sys
+import time
 
 from .clients import Metaculus, free_models, make_llm
 from .news import headlines
@@ -28,6 +29,7 @@ def main(argv=None) -> int:
                     default=os.environ.get("CRITIC") == "0" or (free_only and os.environ.get("CRITIC") != "1"),
                     help="one model call per forecaster instead of three, for free model tiers with small daily limits")
     ap.add_argument("--max-questions", type=int, default=25, help="per run, so one run fits its time limit")
+    ap.add_argument("--minutes", type=float, default=20, help="start no new question after this long")
     ap.add_argument("--check", action="store_true",
                     help="only test the Metaculus connection and list what is open; needs no model key")
     args = ap.parse_args(argv)
@@ -77,9 +79,10 @@ def main(argv=None) -> int:
         return notes
 
     done = skipped = 0
+    began = time.time()
     for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
         for q in site.open_questions(name):
-            if done >= args.max_questions:
+            if done + skipped >= args.max_questions or time.time() - began > args.minutes * 60:
                 break
             if q.type not in SUPPORTED:
                 continue
@@ -87,13 +90,13 @@ def main(argv=None) -> int:
                 result = forecast_question(q, ask, research, today, n_forecasters=args.forecasters,
                                            critic=not args.no_critic)
                 shown = result.forecast if q.type in ("binary", "multiple_choice") else "CDF ok"
-                print(f"[{name}/{q.id}] {q.title[:70]} -> {shown} ({result.used} usable)")
+                print(f"[{name}/{q.id}] {q.type}: {q.title[:70]} -> {shown} ({result.used} usable)", flush=True)
                 if args.submit:
                     site.submit(q, result.forecast, result.comment)
                 done += 1
             except Exception as err:        # skip the question, never post a doubtful forecast
                 skipped += 1
-                print(f"[{name}/{q.id}] skipped: {err}", file=sys.stderr)
+                print(f"[{name}/{q.id}] {q.type} skipped: {err}", flush=True)
     print(f"forecast {done}, skipped {skipped}")
     return 0                                # a skipped question must not mark the scheduled run as failed
 

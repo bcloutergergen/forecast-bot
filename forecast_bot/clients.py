@@ -167,7 +167,8 @@ def free_models(base_url: str, limit: int = 4) -> list[str]:
         return []
 
 
-def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | None = None, pause=time.sleep):
+def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | None = None, pause=time.sleep,
+             timeout: int = 150):
     """Chat call for OpenAI-style endpoints. `routes` is a list of (base_url, key, model), tried in order.
 
     From the environment: the main route is LLM_BASE_URL + LLM_API_KEY with each model in LLM_MODEL
@@ -205,16 +206,22 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
         turn[0] += 1
         for base_url, key, name in order:
             for attempt in (1, 2):
+                began = time.time()
                 try:
                     reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
-                                  {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=300)
+                                  {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=timeout)
                     text = (reply.get("choices") or [{}])[0].get("message", {}).get("content")
                     if text:
+                        print(f"  model {name}: answered in {time.time() - began:.0f}s", flush=True)
                         return text
                     last = f"{name}: empty reply {str(reply.get('error') or '')[:200]}"
                     break
                 except urllib.error.HTTPError as err:
-                    last = f"{name}: HTTP {err.code}"
+                    try:
+                        detail = " ".join(err.read().decode("utf-8", "replace").split())[:200]
+                    except Exception:
+                        detail = ""
+                    last = f"{name}: HTTP {err.code} {detail}"
                     if err.code == 429 and attempt == 1:
                         pause(25)                      # free tiers allow a few calls a minute
                         continue
@@ -222,5 +229,6 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
                 except Exception as err:
                     last = f"{name}: {err}"
                     break
+            print(f"  model call failed after {time.time() - began:.0f}s: {last}", flush=True)
         raise RuntimeError(f"all models failed: {last}")
     return ask
