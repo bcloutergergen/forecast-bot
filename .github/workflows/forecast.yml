@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients
+      - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news
       - run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.check == 'true' && '--check' || '--submit' }}
         env:
           # the second name is the secret as it was first saved in this repository

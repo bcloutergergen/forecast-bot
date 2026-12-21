@@ -117,6 +117,7 @@ def forecast_question(q: Question, ask: Ask, research: Callable[[Question], str]
         if problems:
             raise ValueError("unsafe CDF: " + ", ".join(problems))
     best = next(t for t, p in zip(texts, parsed) if p is not None)
-    comment = (f"Aggregate of {used} independent model forecasts, each revised after a critic pass "
+    how = "each revised after a critic pass " if critic else ""
+    comment = (f"Aggregate of {used} independent model forecasts, {how}"
                f"(median for yes/no, mean otherwise).\n\nOne forecaster's reasoning:\n{best[:6000]}")
     return Result(q, forecast, comment, used)

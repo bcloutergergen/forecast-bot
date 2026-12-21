@@ -13,7 +13,8 @@ import datetime as dt
 import os
 import sys
 
-from .clients import Metaculus, make_llm
+from .clients import Metaculus, free_models, make_llm
+from .news import headlines
 from .pipeline import SUPPORTED, forecast_question
 
 
@@ -21,8 +22,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tournaments", required=True, help="comma separated ids or slugs")
     ap.add_argument("--submit", action="store_true")
-    ap.add_argument("--forecasters", type=int, default=int(os.environ.get("FORECASTERS") or 5))
-    ap.add_argument("--no-critic", action="store_true", default=os.environ.get("CRITIC") == "0",
+    free_only = not os.environ.get("LLM_API_KEY")       # free tiers allow only a few dozen calls a day
+    ap.add_argument("--forecasters", type=int, default=int(os.environ.get("FORECASTERS") or (2 if free_only else 5)))
+    ap.add_argument("--no-critic", action="store_true",
+                    default=os.environ.get("CRITIC") == "0" or (free_only and os.environ.get("CRITIC") != "1"),
                     help="one model call per forecaster instead of three, for free model tiers with small daily limits")
     ap.add_argument("--max-questions", type=int, default=25, help="per run, so one run fits its time limit")
     ap.add_argument("--check", action="store_true",
@@ -33,8 +36,13 @@ def main(argv=None) -> int:
         site = Metaculus()
         for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
             print(site.describe(name))
+            sample = site.open_questions(name)[:1]
+            if sample:
+                print(f"news for: {sample[0].title[:80]}\n{headlines(sample[0].title, limit=5)}")
         routes = [k for k in ("LLM_API_KEY", "FREE_API_KEY") if os.environ.get(k)]
         print(f"model keys present: {routes or 'none'}")
+        base = (os.environ.get("FREE_BASE_URL") or os.environ.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1")
+        print(f"free models the bot would pick: {free_models(base)}")
         return 0
 
     site, ask = Metaculus(), make_llm()
@@ -52,8 +60,12 @@ def main(argv=None) -> int:
     today = dt.date.today().isoformat()
 
     def research(q):
-        return ask_research("List the most relevant recent facts, base rates and scheduled events for this "
-                   f"forecasting question. Say plainly what you do not know.\n\n{q.title}\n{q.resolution_criteria}")
+        notes = headlines(q.title)                      # free, no model call
+        if search_model and os.environ.get("LLM_API_KEY"):
+            notes += "\n\nNotes from a model with web search:\n" + ask_research(
+                "List the most relevant recent facts, base rates and scheduled events for this forecasting "
+                f"question. Say plainly what you do not know.\n\n{q.title}\n{q.resolution_criteria}")
+        return notes
 
     done = skipped = 0
     for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:

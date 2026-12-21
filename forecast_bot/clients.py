@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -120,36 +121,103 @@ class Metaculus:
             print(f"[{q.id}] forecast posted but comment failed: {err}")
 
 
-def make_llm(routes: list[tuple[str, str, str]] | None = None):
+SMALL = ("nano", "mini", "small", "tiny", "lite", "-1b", "-2b", "-3b", "-4b", "-7b", "-8b", "-9b", "-12b",
+         "guard", "vision", "embed", "coder", "code")
+
+
+def pick_free_models(listing: dict, limit: int = 4) -> list[str]:
+    """Free text models from an OpenRouter-style model list, likely strongest first.
+
+    Free model names change every few months, so the bot reads the live list instead of trusting
+    names written here. Strength is a guess: small and special-purpose models are dropped, then
+    newer and larger-context models come first, one per maker so the forecasts differ.
+    """
+    rows = []
+    for m in listing.get("data", []):
+        price = m.get("pricing") or {}
+        mid = str(m.get("id", ""))
+        if not mid or str(price.get("prompt")) not in ("0", "0.0") or str(price.get("completion")) not in ("0", "0.0"):
+            continue
+        low = mid.lower()
+        if any(tag in low for tag in SMALL) or (m.get("context_length") or 0) < 30000:
+            continue
+        outputs = ((m.get("architecture") or {}).get("output_modalities")) or ["text"]
+        if "text" not in outputs:
+            continue
+        rows.append((-(m.get("created") or 0), -(m.get("context_length") or 0), mid))
+    picked, makers = [], set()
+    for _, _, mid in sorted(rows):
+        maker = mid.split("/")[0]
+        if maker in makers:
+            continue
+        makers.add(maker)
+        picked.append(mid)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def free_models(base_url: str, limit: int = 4) -> list[str]:
+    try:
+        return pick_free_models(_call(f"{base_url.rstrip('/')}/models", {}, timeout=40), limit)
+    except Exception as err:
+        print(f"could not read the model list: {err}")
+        return []
+
+
+def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | None = None, pause=time.sleep):
     """Chat call for OpenAI-style endpoints. `routes` is a list of (base_url, key, model), tried in order.
 
     From the environment: the main route is LLM_BASE_URL + LLM_API_KEY with each model in LLM_MODEL
     (comma separated). An optional second route, FREE_API_KEY with FREE_MODEL, is used when the main
-    one fails, for example when donated credits run out. So the bot degrades instead of stopping.
+    one fails, for example when donated credits run out. With FREE_API_KEY and no FREE_MODEL, the
+    free models are read from the service's live list. So the bot degrades instead of stopping.
+
+    With `rotate`, each call starts at the next model, so several forecasts come from different
+    models. That is the default when only free models are in use.
     """
     if routes is None:
         env = os.environ
         base = (env.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
         routes = [(base, env["LLM_API_KEY"], m.strip()) for m in env.get("LLM_MODEL", "").split(",")
                   if m.strip() and env.get("LLM_API_KEY")] if env.get("LLM_API_KEY") else []
+        paid = len(routes)
         free_base = (env.get("FREE_BASE_URL") or base).rstrip("/")
         if env.get("FREE_API_KEY"):
-            routes += [(free_base, env["FREE_API_KEY"], m.strip())
-                       for m in env.get("FREE_MODEL", "").split(",") if m.strip()]
+            names = [m.strip() for m in env.get("FREE_MODEL", "").split(",") if m.strip()]
+            for name in free_models(free_base):
+                if name not in names:
+                    names.append(name)
+            routes += [(free_base, env["FREE_API_KEY"], m) for m in names]
+            print(f"free models in use: {names}")
+        if rotate is None:
+            rotate = paid == 0
     if not routes:
         raise RuntimeError("no model route configured")
+    turn = [0]
 
     def ask(prompt: str) -> str:
         last = None
-        for base_url, key, name in routes:
-            try:
-                reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
-                              {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=300)
-                text = reply["choices"][0]["message"]["content"]
-                if text:
-                    return text
-                last = "empty reply"
-            except Exception as err:
-                last = err
+        order = routes[turn[0] % len(routes):] + routes[:turn[0] % len(routes)] if rotate else routes
+        turn[0] += 1
+        for base_url, key, name in order:
+            for attempt in (1, 2):
+                try:
+                    reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
+                                  {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=300)
+                    text = (reply.get("choices") or [{}])[0].get("message", {}).get("content")
+                    if text:
+                        return text
+                    last = f"{name}: empty reply {str(reply.get('error') or '')[:200]}"
+                    break
+                except urllib.error.HTTPError as err:
+                    last = f"{name}: HTTP {err.code}"
+                    if err.code == 429 and attempt == 1:
+                        pause(25)                      # free tiers allow a few calls a minute
+                        continue
+                    break
+                except Exception as err:
+                    last = f"{name}: {err}"
+                    break
         raise RuntimeError(f"all models failed: {last}")
     return ask

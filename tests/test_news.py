@@ -1,0 +1,72 @@
+import json
+import unittest
+from unittest import mock
+
+from forecast_bot import clients, news
+
+
+class NewsTest(unittest.TestCase):
+    def test_keywords_keep_names_and_drop_filler(self):
+        words = news.keywords("Will the Bank of Canada cut its policy rate before March 1, 2027?")
+        self.assertIn("Bank", words)
+        self.assertIn("Canada", words)
+        self.assertNotIn("the", [w.lower() for w in words])
+        self.assertLessEqual(len(words), 6)
+
+    def test_gdelt_then_rss_fallback(self):
+        rss = (b"<rss><channel><item><title>Rate cut expected</title><pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate>"
+               b"<source>Example Wire</source></item></channel></rss>")
+        calls = []
+
+        def get(url, timeout=25):
+            calls.append(url)
+            if "gdeltproject" in url:
+                return b"not json"
+            return rss
+        text = news.headlines("Will the Bank of Canada cut rates?", get=get)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("14 Dec 2026 | Example Wire | Rate cut expected", text)
+
+    def test_gdelt_lines_and_duplicates(self):
+        arts = [{"title": "Same story", "domain": "a.example", "seendate": "20261214T100000Z"}] * 3 + \
+               [{"title": f"Story {i}", "domain": "b.example", "seendate": "20261213T100000Z"} for i in range(3)]
+        text = news.headlines("Canada election", get=lambda url, timeout=25: json.dumps({"articles": arts}).encode())
+        self.assertEqual(text.count("Same story"), 1)
+        self.assertIn("2026-12-14 | a.example | Same story", text)
+
+    def test_everything_failing_gives_a_plain_note(self):
+        def get(url, timeout=25):
+            raise OSError("no network")
+        self.assertIn("found no recent headlines", news.headlines("Canada election", get=get))
+
+
+class FreeModelsTest(unittest.TestCase):
+    LISTING = {"data": [
+        {"id": "a/big-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 30},
+        {"id": "a/older-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 10},
+        {"id": "b/chat-mini-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 40},
+        {"id": "c/paid", "pricing": {"prompt": "0.000001", "completion": "0.000002"}, "context_length": 128000, "created": 50},
+        {"id": "d/good-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 64000, "created": 20},
+        {"id": "e/short-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 8000, "created": 60},
+    ]}
+
+    def test_picks_free_large_models_one_per_maker(self):
+        self.assertEqual(clients.pick_free_models(self.LISTING), ["a/big-free", "d/good-free"])
+
+    def test_rotation_and_retry_after_429(self):
+        import urllib.error
+        seen, waits = [], []
+        state = {"first": True}
+
+        def call(url, headers, payload=None, timeout=0):
+            seen.append(payload["model"])
+            if state["first"]:
+                state["first"] = False
+                raise urllib.error.HTTPError(url, 429, "slow down", {}, None)
+            return {"choices": [{"message": {"content": "ok " + payload["model"]}}]}
+        ask = clients.make_llm([("u", "k", "m1"), ("u", "k", "m2")], rotate=True, pause=waits.append)
+        with mock.patch.object(clients, "_call", side_effect=call):
+            self.assertEqual(ask("x"), "ok m1")
+            self.assertEqual(ask("x"), "ok m2")
+        self.assertEqual(seen, ["m1", "m1", "m2"])
+        self.assertEqual(waits, [25])
