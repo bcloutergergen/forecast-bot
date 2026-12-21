@@ -1,0 +1,131 @@
+"""Network clients. Standard library only. Secrets come from environment variables, never from files.
+
+Checked on Dec 21, 2026 against the API docs generated from Metaculus's repository:
+  GET  /api/posts/  (tournaments, statuses, limit, offset, with_cp, include_descriptions)
+  POST /api/questions/forecast/  (a JSON list; probability_yes, probability_yes_per_category, continuous_cdf)
+NOT confirmed in any docs I could read: the comment call, and the my_forecasts field used to
+skip questions already forecast. Both follow Metaculus's public template as I remember it.
+The first live run should be in the bot testing area.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .pipeline import Question
+
+METACULUS = "https://www.metaculus.com/api"
+
+
+def _call(url: str, headers: dict, payload=None, timeout: int = 120):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read()
+    return json.loads(body) if body else {}
+
+
+def questions_from_post(post: dict) -> list[Question]:
+    """Turn one post (single question or a group) into Question objects. Skips what is already forecast."""
+    raw = []
+    if post.get("question"):
+        raw.append((post["question"], post))
+    group = post.get("group_of_questions") or {}
+    for sub in group.get("questions") or []:
+        merged = {"description": group.get("description", ""),
+                  "resolution_criteria": group.get("resolution_criteria", ""),
+                  "fine_print": group.get("fine_print", ""), **sub}
+        if sub.get("label") and post.get("title"):
+            merged["title"] = f"{post['title']} ({sub['label']})"
+        raw.append((merged, post))
+    out = []
+    for q, post in raw:
+        if q.get("status", "open") != "open":
+            continue
+        if ((q.get("my_forecasts") or {}).get("latest") or {}).get("forecast_values"):
+            continue
+        scaling = q.get("scaling") or {}
+        outcomes = scaling.get("inbound_outcome_count") or q.get("inbound_outcome_count")
+        out.append(Question(
+            id=q["id"], post_id=post["id"], type=q.get("type", ""), title=q.get("title") or post.get("title", ""),
+            background=q.get("description") or "", resolution_criteria=q.get("resolution_criteria") or "",
+            fine_print=q.get("fine_print") or "", options=list(q.get("options") or []),
+            range_min=scaling.get("range_min"), range_max=scaling.get("range_max"),
+            zero_point=scaling.get("zero_point"),
+            open_lower=bool(scaling.get("open_lower_bound", q.get("open_lower_bound"))),
+            open_upper=bool(scaling.get("open_upper_bound", q.get("open_upper_bound"))),
+            unit=q.get("unit") or "", cdf_size=int(outcomes) + 1 if outcomes else 201))
+    return out
+
+
+class Metaculus:
+    def __init__(self, token: str | None = None):
+        self.headers = {"Authorization": f"Token {token or os.environ['METACULUS_TOKEN']}"}
+
+    def open_questions(self, tournament: str, limit: int = 100) -> list[Question]:
+        """Open questions in one tournament. A tournament that does not exist yet gives an empty list."""
+        out, offset = [], 0
+        while True:
+            query = urllib.parse.urlencode({"tournaments": tournament, "statuses": "open", "limit": limit,
+                                            "offset": offset, "with_cp": "false", "include_descriptions": "true"})
+            try:
+                page = _call(f"{METACULUS}/posts/?{query}", self.headers)
+            except urllib.error.HTTPError as err:
+                if err.code in (400, 404):
+                    return out
+                raise
+            posts = page.get("results", [])
+            for post in posts:
+                out.extend(questions_from_post(post))
+            if len(posts) < limit or not page.get("next"):
+                return out
+            offset += limit
+
+    def submit(self, q: Question, forecast, comment: str) -> None:
+        entry = {"question": q.id}
+        key = {"binary": "probability_yes", "multiple_choice": "probability_yes_per_category"}.get(q.type, "continuous_cdf")
+        entry[key] = forecast
+        _call(f"{METACULUS}/questions/forecast/", self.headers, [entry])
+        try:        # the rules ask for a reasoning comment; a failed comment must not lose the forecast
+            _call(f"{METACULUS}/comments/create/", self.headers,
+                  {"text": comment, "parent": None, "included_forecast": True, "is_private": True, "on_post": q.post_id})
+        except Exception as err:
+            print(f"[{q.id}] forecast posted but comment failed: {err}")
+
+
+def make_llm(routes: list[tuple[str, str, str]] | None = None):
+    """Chat call for OpenAI-style endpoints. `routes` is a list of (base_url, key, model), tried in order.
+
+    From the environment: the main route is LLM_BASE_URL + LLM_API_KEY with each model in LLM_MODEL
+    (comma separated). An optional second route, FREE_API_KEY with FREE_MODEL, is used when the main
+    one fails, for example when donated credits run out. So the bot degrades instead of stopping.
+    """
+    if routes is None:
+        env = os.environ
+        base = (env.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+        routes = [(base, env["LLM_API_KEY"], m.strip()) for m in env.get("LLM_MODEL", "").split(",")
+                  if m.strip() and env.get("LLM_API_KEY")] if env.get("LLM_API_KEY") else []
+        free_base = (env.get("FREE_BASE_URL") or base).rstrip("/")
+        if env.get("FREE_API_KEY"):
+            routes += [(free_base, env["FREE_API_KEY"], m.strip())
+                       for m in env.get("FREE_MODEL", "").split(",") if m.strip()]
+    if not routes:
+        raise RuntimeError("no model route configured")
+
+    def ask(prompt: str) -> str:
+        last = None
+        for base_url, key, name in routes:
+            try:
+                reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
+                              {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=300)
+                text = reply["choices"][0]["message"]["content"]
+                if text:
+                    return text
+                last = "empty reply"
+            except Exception as err:
+                last = err
+        raise RuntimeError(f"all models failed: {last}")
+    return ask
