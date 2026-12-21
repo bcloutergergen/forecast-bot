@@ -22,7 +22,8 @@ METACULUS = "https://www.metaculus.com/api"
 
 def _call(url: str, headers: dict, payload=None, timeout: int = 120):
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "Accept": "application/json",
+                                          "User-Agent": "forecast-bot/1.0 (Metaculus bot tournament entrant)", **headers})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         body = resp.read()
     return json.loads(body) if body else {}
@@ -91,7 +92,13 @@ class Metaculus:
         try:
             page = _call(f"{METACULUS}/posts/?{query}", self.headers)
         except urllib.error.HTTPError as err:
-            return f"{tournament}: HTTP {err.code}"
+            try:
+                body = " ".join(err.read().decode("utf-8", "replace").split())[:300]
+            except Exception:
+                body = ""
+            token = os.environ.get("METACULUS_TOKEN", "")
+            return (f"{tournament}: HTTP {err.code} (token {'set, ' + str(len(token)) + ' characters' if token else 'EMPTY'}) "
+                    f"server said: {body}").rstrip()
         posts = page.get("results", [])
         questions = [q for post in posts for q in questions_from_post(post)]
         kinds: dict[str, int] = {}

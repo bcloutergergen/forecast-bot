@@ -70,7 +70,7 @@ class DescribeTest(unittest.TestCase):
         site = clients.Metaculus(token="x")
         err = urllib.error.HTTPError("u", 403, "forbidden", {}, None)
         with mock.patch.object(clients, "_call", side_effect=err):
-            self.assertEqual(site.describe("bot-testing-area"), "bot-testing-area: HTTP 403")
+            self.assertTrue(site.describe("bot-testing-area").startswith("bot-testing-area: HTTP 403"))
 
     def test_describe_counts_questions(self):
         from unittest import mock
