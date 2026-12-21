@@ -1,0 +1,2 @@
+# Contests the scheduled runs forecast, comma separated on one line. Names that do not exist yet are skipped.
+# Nothing is switched on yet.

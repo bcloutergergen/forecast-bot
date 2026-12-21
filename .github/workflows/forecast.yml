@@ -26,9 +26,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run:
-    # Scheduled runs do nothing until the repository variable SCHEDULE_ON is set to 1,
-    # so an untested bot never enters a scored round. Manual runs always work.
-    if: github.event_name != 'schedule' || vars.SCHEDULE_ON == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -36,10 +33,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news
+      - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news tests.test_market
       - name: forecast
         timeout-minutes: 24
-        run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || inputs.backtest == 'true' && '--backtest' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
+        run: |
+          # Manual runs take the tournaments typed in. Scheduled runs read them from tournaments.txt,
+          # so a contest is switched on or off by editing that one file.
+          T="${{ inputs.tournaments || vars.TOURNAMENTS }}"
+          if [ -z "$T" ]; then T="$(grep -v '^#' tournaments.txt 2>/dev/null | tr -d ' \n')"; fi
+          if [ -z "$T" ]; then echo "no tournaments are switched on"; exit 0; fi
+          python -m forecast_bot.run --tournaments "$T" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || inputs.backtest == 'true' && '--backtest' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
         env:
           PYTHONUNBUFFERED: "1"
           # the second name is the secret as it was first saved in this repository

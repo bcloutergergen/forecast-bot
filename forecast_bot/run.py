@@ -73,7 +73,11 @@ def run_market(site, name: str, submit: bool, state_path: str, now: dt.datetime,
         state = {}
     prices = prices or market.Prices()
     done = left = 0
-    for q in site.open_questions(name):
+    questions = site.open_questions(name)
+    if len(questions) > 150:                            # a round has about 65; more means the name matched nothing
+        print(f"{name}: {len(questions)} questions came back, which is not one market round; nothing forecast")
+        return 0, len(questions)
+    for q in questions:
         close, resolve = _when(q.close_time), _when(q.resolve_time)
         if q.type not in ("numeric", "discrete") or resolve is None or q.range_min is None or q.range_max is None:
             left += 1

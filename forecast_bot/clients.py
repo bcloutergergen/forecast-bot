@@ -89,7 +89,7 @@ class Metaculus:
             posts = page.get("results", [])
             for post in posts:
                 out.extend(questions_from_post(post, any_status))
-            if len(posts) < limit or not page.get("next"):
+            if len(posts) < limit or not page.get("next") or offset >= 4 * limit:   # never crawl the whole site
                 return out
             offset += limit
 

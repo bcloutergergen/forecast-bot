@@ -11,9 +11,7 @@ with P0 the close of the last trading day before the period and P1 the close of 
 """
 from __future__ import annotations
 
-import csv
 import datetime as dt
-import io
 import json
 import math
 import re
@@ -23,6 +21,7 @@ import urllib.request
 from . import core
 
 BROWSER = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) forecast-bot/1.0"}
+PLAIN = {"User-Agent": "curl/8.5.0", "Accept": "*/*"}
 
 # names as the question titles write them -> Yahoo Finance symbols
 SYMBOLS = {
@@ -41,8 +40,14 @@ MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oc
 # ---------- data ----------
 
 def _get(url: str, timeout: int = 40) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers=BROWSER), timeout=timeout) as resp:
-        return resp.read()
+    last = None
+    for headers in (BROWSER, PLAIN):                    # some hosts turn one kind of client away
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+                return resp.read()
+        except Exception as err:
+            last = err
+    raise last
 
 
 def parse_yahoo(raw: bytes) -> list[tuple[dt.date, float, float]]:
@@ -64,22 +69,40 @@ def yahoo(symbol: str, get=_get) -> list[tuple[dt.date, float, float]]:
     last = None
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         try:
-            return parse_yahoo(get(f"https://{host}/v8/finance/chart/{path}?range=5y&interval=1d"))
+            return parse_yahoo(get(f"https://{host}/v8/finance/chart/{path}?range=10y&interval=1d"))
         except Exception as err:
             last = err
     raise RuntimeError(f"no price data for {symbol}: {last}")
 
 
+def parse_fred(text: str) -> list[tuple[dt.date, float, float]]:
+    """Rows from either of FRED's plain downloads: 'date,value' or 'date   value'. Holidays ('.') are dropped."""
+    rows = []
+    for line in text.splitlines():
+        parts = line.replace(",", " ").split()
+        if len(parts) < 2:
+            continue
+        try:
+            rows.append((dt.date.fromisoformat(parts[0]), float(parts[1]), float(parts[1])))
+        except ValueError:
+            continue
+    return rows[-2600:]
+
+
 def fred(series: str, get=_get) -> list[tuple[dt.date, float, float]]:
     """Daily rows from a FRED series, in the same shape as the Yahoo rows."""
-    text = get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}").decode("utf-8", "replace")
-    rows = []
-    for line in list(csv.reader(io.StringIO(text)))[1:]:
+    last = None
+    for url in (f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}",
+                f"https://fred.stlouisfed.org/data/{series}.txt",
+                f"https://fred.stlouisfed.org/data/{series}"):
         try:
-            rows.append((dt.date.fromisoformat(line[0]), float(line[1]), float(line[1])))
-        except (ValueError, IndexError):
-            continue                                    # holidays are written as "."
-    return rows[-1300:]
+            rows = parse_fred(get(url).decode("utf-8", "replace"))
+            if len(rows) > 200:
+                return rows
+            last = f"only {len(rows)} rows at {url}"
+        except Exception as err:
+            last = err
+    raise RuntimeError(f"no data for {series}: {last}")
 
 
 # ---------- reading the question ----------
@@ -116,7 +139,7 @@ def kind_of(title: str) -> tuple[str, tuple[str, ...]] | None:
     if "maximum intraday value of the vix" in low:
         return ("vixmax", ("^VIX",))
     if "ending value" in low and "10y" in low and "yield" in low:
-        return ("level", ("^TNX", "abs"))
+        return ("level", ("DGS10|^TNX", "abs"))       # the Treasury's own figure, else Yahoo's index of it
     if "ending value" in low and "high yield" in low and "option-adjusted spread" in low:
         return ("level", ("BAMLH0A0HYM2", "log"))
     return None
@@ -195,7 +218,7 @@ def level_samples(rows, as_of: dt.date, end: dt.date, mode: str) -> list[float]:
 
 def vixmax_samples(rows, as_of: dt.date, start: dt.date, end: dt.date) -> list[float]:
     """Possible highest VIX readings in the period, from days when the VIX stood near today's level."""
-    hist = [(d, c, h) for d, c, h in rows if d <= as_of][-1250:]
+    hist = [(d, c, h) for d, c, h in rows if d <= as_of][-2500:]
     if len(hist) < 250:
         raise ValueError("too little history")
     last_day, now = hist[-1][0], hist[-1][1]
@@ -209,7 +232,7 @@ def vixmax_samples(rows, as_of: dt.date, start: dt.date, end: dt.date) -> list[f
         window = [h for _, _, h in hist[i + gap + 1:i + gap + 1 + span]]
         ratios.append((abs(math.log(hist[i][1] / now)), max(window) / hist[i][1]))
     ratios.sort()
-    near = [r for _, r in ratios[:max(150, len(ratios) // 3)]]      # the third of history closest in level
+    near = [r for _, r in ratios[:200]]                             # the 200 past days closest in level
     return [max(seen, now * r) for r in near]
 
 
@@ -247,10 +270,19 @@ class Prices:
     def __init__(self, get=_get):
         self.get, self.cache = get, {}
 
-    def rows(self, name: str):
-        if name not in self.cache:
-            self.cache[name] = fred(name, self.get) if name in FRED_SERIES else yahoo(name, self.get)
-        return self.cache[name]
+    def rows(self, names: str):
+        """Rows for the first of several '|'-separated series that can be fetched."""
+        last = None
+        for name in names.split("|"):
+            if name not in self.cache:
+                try:
+                    self.cache[name] = fred(name, self.get) if name in FRED_SERIES else yahoo(name, self.get)
+                except Exception as err:
+                    self.cache[name] = err
+            if not isinstance(self.cache[name], Exception):
+                return self.cache[name]
+            last = self.cache[name]
+        raise RuntimeError(str(last))
 
 
 def samples_for(title: str, label: str, resolve: dt.date, prices: Prices, as_of: dt.date) -> list[float] | None:
