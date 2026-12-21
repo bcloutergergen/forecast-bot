@@ -4,6 +4,7 @@ The LLM is any callable `ask(prompt) -> str`, so the whole flow runs offline in 
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -86,7 +87,8 @@ def _aggregate(q: Question, parsed: list):
 
 
 def forecast_question(q: Question, ask: Ask, research: Callable[[Question], str],
-                      today: str, n_forecasters: int = 5, critic: bool = True) -> Result:
+                      today: str, n_forecasters: int = 5, critic: bool = True,
+                      parallel: bool = False) -> Result:
     if q.type not in SUPPORTED:
         raise ValueError(f"question type {q.type!r} not supported")
     fmt = FORMAT.get(q.type, FORMAT["continuous"])
@@ -96,8 +98,7 @@ def forecast_question(q: Question, ask: Ask, research: Callable[[Question], str]
             "Work through: (a) time left until resolution, (b) the outcome if nothing changes, "
             "(c) base rates for similar events, (d) the strongest case each way. "
             "Good forecasters weight the status quo heavily and avoid overconfidence.\n")
-    texts: list[str] = []
-    for i in range(n_forecasters):
+    def one(_i: int) -> str:
         try:
             draft = ask(base + fmt)
             if critic:
@@ -106,9 +107,15 @@ def forecast_question(q: Question, ask: Ask, research: Callable[[Question], str]
                              "misread in the resolution criteria, and whether the forecast is too extreme.")
                 draft = ask(f"{base}\nYour first draft:\n{draft}\n\nA reviewer said:\n{review}\n\n"
                             "Revise only where the reviewer is right. " + fmt)
-            texts.append(draft)
+            return draft
         except Exception as err:                      # one failed call must not sink the question
-            texts.append(f"[model call failed: {err}]")
+            return f"[model call failed: {err}]"
+
+    if parallel and n_forecasters > 1:                # slow models: ask the forecasters side by side
+        with ThreadPoolExecutor(max_workers=n_forecasters) as pool:
+            texts = list(pool.map(one, range(n_forecasters)))
+    else:
+        texts = [one(i) for i in range(n_forecasters)]
     parsed = [_parse(q, t) for t in texts]
     used = sum(p is not None for p in parsed)
     forecast = _aggregate(q, parsed)                   # raises if nothing usable: caller skips

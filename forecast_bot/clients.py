@@ -198,37 +198,43 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
     if not routes:
         raise RuntimeError("no model route configured")
     turn = [0]
+    failures: dict[str, int] = {}
+
+    def attempt(base_url: str, key: str, name: str, prompt: str):
+        began = time.time()
+        try:
+            reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
+                          {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=timeout)
+            text = (reply.get("choices") or [{}])[0].get("message", {}).get("content")
+            if text:
+                print(f"  model {name}: answered in {time.time() - began:.0f}s", flush=True)
+                return text, None
+            return None, f"{name}: empty reply {str(reply.get('error') or '')[:160]}"
+        except urllib.error.HTTPError as err:
+            try:
+                detail = " ".join(err.read().decode("utf-8", "replace").split())[:160]
+            except Exception:
+                detail = ""
+            return None, f"{name}: HTTP {err.code} {detail}"
+        except Exception as err:
+            return None, f"{name}: {err}"
 
     def ask(prompt: str) -> str:
         last = None
         start = turn[0] % min(3, len(routes)) if rotate else 0     # share the work among the three best only
-        order = routes[start:] + routes[:start]
         turn[0] += 1
-        for base_url, key, name in order:
-            for attempt in (1, 2):
-                began = time.time()
-                try:
-                    reply = _call(f"{base_url.rstrip('/')}/chat/completions", {"Authorization": f"Bearer {key}"},
-                                  {"model": name, "messages": [{"role": "user", "content": prompt}]}, timeout=timeout)
-                    text = (reply.get("choices") or [{}])[0].get("message", {}).get("content")
-                    if text:
-                        print(f"  model {name}: answered in {time.time() - began:.0f}s", flush=True)
-                        return text
-                    last = f"{name}: empty reply {str(reply.get('error') or '')[:200]}"
-                    break
-                except urllib.error.HTTPError as err:
-                    try:
-                        detail = " ".join(err.read().decode("utf-8", "replace").split())[:200]
-                    except Exception:
-                        detail = ""
-                    last = f"{name}: HTTP {err.code} {detail}"
-                    if err.code == 429 and attempt == 1:
-                        pause(25)                      # free tiers allow a few calls a minute
-                        continue
-                    break
-                except Exception as err:
-                    last = f"{name}: {err}"
-                    break
-            print(f"  model call failed after {time.time() - began:.0f}s: {last}", flush=True)
+        order = routes[start:] + routes[:start]
+        for sweep in (1, 2):
+            # a model that keeps failing in this run is left out while any other model still works
+            live = [r for r in order if failures.get(r[2], 0) < 2] or order
+            for base_url, key, name in live:
+                text, last = attempt(base_url, key, name, prompt)
+                if text:
+                    failures[name] = 0
+                    return text
+                failures[name] = failures.get(name, 0) + 1
+                print(f"  model call failed: {last}", flush=True)
+            if sweep == 1:
+                pause(25)                              # free tiers allow only a few calls a minute
         raise RuntimeError(f"all models failed: {last}")
     return ask

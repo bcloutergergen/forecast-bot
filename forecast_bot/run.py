@@ -88,7 +88,7 @@ def main(argv=None) -> int:
                 continue
             try:
                 result = forecast_question(q, ask, research, today, n_forecasters=args.forecasters,
-                                           critic=not args.no_critic)
+                                           critic=not args.no_critic, parallel=True)
                 shown = result.forecast if q.type in ("binary", "multiple_choice") else "CDF ok"
                 print(f"[{name}/{q.id}] {q.type}: {q.title[:70]} -> {shown} ({result.used} usable)", flush=True)
                 if args.submit:

@@ -55,7 +55,7 @@ class FreeModelsTest(unittest.TestCase):
     def test_picks_free_large_models_one_per_maker(self):
         self.assertEqual(clients.pick_free_models(self.LISTING), ["a/big:free", "d/good:free"])
 
-    def test_rotation_and_retry_after_429(self):
+    def test_rotation_and_moving_on_after_a_failure(self):
         import urllib.error
         seen, waits = [], []
         state = {"first": True}
@@ -68,7 +68,29 @@ class FreeModelsTest(unittest.TestCase):
             return {"choices": [{"message": {"content": "ok " + payload["model"]}}]}
         ask = clients.make_llm([("u", "k", "m1"), ("u", "k", "m2")], rotate=True, pause=waits.append)
         with mock.patch.object(clients, "_call", side_effect=call):
-            self.assertEqual(ask("x"), "ok m1")
-            self.assertEqual(ask("x"), "ok m2")
-        self.assertEqual(seen, ["m1", "m1", "m2"])
-        self.assertEqual(waits, [25])
+            self.assertEqual(ask("x"), "ok m2")        # m1 refused, so the next model answers
+            self.assertEqual(ask("x"), "ok m2")        # the second call starts at m2
+        self.assertEqual(seen, ["m1", "m2", "m2"])
+        self.assertEqual(waits, [])
+
+    def test_a_model_that_keeps_failing_is_left_out(self):
+        seen = []
+
+        def call(url, headers, payload=None, timeout=0):
+            seen.append(payload["model"])
+            if payload["model"] == "bad":
+                raise OSError("down")
+            return {"choices": [{"message": {"content": "ok"}}]}
+        ask = clients.make_llm([("u", "k", "bad"), ("u", "k", "good")], rotate=False, pause=lambda s: None)
+        with mock.patch.object(clients, "_call", side_effect=call):
+            for _ in range(4):
+                ask("x")
+        self.assertEqual(seen.count("bad"), 2)
+
+    def test_parallel_forecasters_give_the_same_count(self):
+        from forecast_bot.pipeline import Question, forecast_question
+        q = Question(id=1, post_id=1, type="binary", title="t")
+        r = forecast_question(q, lambda p: "Probability: 30%", lambda q: "", "2026-12-21", n_forecasters=3,
+                              critic=False, parallel=True)
+        self.assertEqual(r.used, 3)
+        self.assertAlmostEqual(r.forecast, 0.3)
