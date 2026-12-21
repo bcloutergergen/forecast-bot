@@ -25,7 +25,17 @@ def main(argv=None) -> int:
     ap.add_argument("--no-critic", action="store_true", default=os.environ.get("CRITIC") == "0",
                     help="one model call per forecaster instead of three, for free model tiers with small daily limits")
     ap.add_argument("--max-questions", type=int, default=25, help="per run, so one run fits its time limit")
+    ap.add_argument("--check", action="store_true",
+                    help="only test the Metaculus connection and list what is open; needs no model key")
     args = ap.parse_args(argv)
+
+    if args.check:
+        site = Metaculus()
+        for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
+            print(site.describe(name))
+        routes = [k for k in ("LLM_API_KEY", "FREE_API_KEY") if os.environ.get(k)]
+        print(f"model keys present: {routes or 'none'}")
+        return 0
 
     site, ask = Metaculus(), make_llm()
     search_model = os.environ.get("RESEARCH_MODEL", "").strip()      # e.g. a model with built-in web search

@@ -84,6 +84,23 @@ class Metaculus:
                 return out
             offset += limit
 
+    def describe(self, tournament: str) -> str:
+        """One line on what the site returns for a tournament. Needs no model. Prints no secrets."""
+        query = urllib.parse.urlencode({"tournaments": tournament, "statuses": "open", "limit": 20,
+                                        "with_cp": "false", "include_descriptions": "true"})
+        try:
+            page = _call(f"{METACULUS}/posts/?{query}", self.headers)
+        except urllib.error.HTTPError as err:
+            return f"{tournament}: HTTP {err.code}"
+        posts = page.get("results", [])
+        questions = [q for post in posts for q in questions_from_post(post)]
+        kinds: dict[str, int] = {}
+        for q in questions:
+            kinds[q.type] = kinds.get(q.type, 0) + 1
+        fields = sorted((posts[0].get("question") or {}).keys()) if posts else []
+        return (f"{tournament}: {len(posts)} open posts, {len(questions)} questions to forecast, "
+                f"types {kinds}, question fields {fields}")
+
     def submit(self, q: Question, forecast, comment: str) -> None:
         entry = {"question": q.id}
         key = {"binary": "probability_yes", "multiple_choice": "probability_yes_per_category"}.get(q.type, "continuous_cdf")

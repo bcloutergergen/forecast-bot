@@ -60,3 +60,23 @@ class ModelRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DescribeTest(unittest.TestCase):
+    def test_describe_reports_http_errors_without_raising(self):
+        import urllib.error
+        from unittest import mock
+        from forecast_bot import clients
+        site = clients.Metaculus(token="x")
+        err = urllib.error.HTTPError("u", 403, "forbidden", {}, None)
+        with mock.patch.object(clients, "_call", side_effect=err):
+            self.assertEqual(site.describe("bot-testing-area"), "bot-testing-area: HTTP 403")
+
+    def test_describe_counts_questions(self):
+        from unittest import mock
+        from forecast_bot import clients
+        site = clients.Metaculus(token="x")
+        page = {"results": [{"id": 1, "title": "t", "question": {"id": 2, "type": "binary", "status": "open"}}]}
+        with mock.patch.object(clients, "_call", return_value=page):
+            line = site.describe("bot-testing-area")
+        self.assertIn("1 open posts, 1 questions to forecast", line)
