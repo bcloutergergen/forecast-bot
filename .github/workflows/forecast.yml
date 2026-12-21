@@ -1,7 +1,7 @@
 name: forecast
 on:
   schedule:
-    - cron: "7,37 * * * *"      # twice an hour; some questions close within hours of opening
+    - cron: "13,43 * * * *"     # twice an hour; some questions close within hours of opening
   workflow_dispatch:
     inputs:
       tournaments:
