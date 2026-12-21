@@ -54,9 +54,36 @@ def main(argv=None) -> int:
     ap.add_argument("--state", default="state/forecast.txt",
                     help="file listing the ids of questions already forecast; the workflow commits it")
     ap.add_argument("--minutes", type=float, default=20, help="start no new question after this long")
+    ap.add_argument("--dump", action="store_true", help="print a tournament's questions as the site returns them")
     ap.add_argument("--check", action="store_true",
                     help="only test the Metaculus connection and list what is open; needs no model key")
     args = ap.parse_args(argv)
+
+    if args.dump:
+        from .clients import METACULUS, _call
+        import json
+        import urllib.parse
+        site = Metaculus()
+        for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
+            query = urllib.parse.urlencode({"tournaments": name, "limit": 50, "with_cp": "false",
+                                            "include_descriptions": "true"})
+            page = _call(f"{METACULUS}/posts/?{query}", site.headers)
+            print(f"DUMP {name}: {len(page.get('results', []))} posts")
+            keep = ("id", "type", "title", "label", "status", "open_time", "scheduled_close_time",
+                    "scheduled_resolve_time", "spot_scoring_time", "resolution", "scaling", "unit",
+                    "open_lower_bound", "open_upper_bound", "inbound_outcome_count", "question_weight")
+            for n, post in enumerate(page.get("results", [])):
+                group = post.get("group_of_questions") or {}
+                subs = group.get("questions") or ([post["question"]] if post.get("question") else [])
+                print("POST " + json.dumps({"id": post.get("id"), "title": post.get("title"), "slug": post.get("slug"),
+                                            "status": post.get("status"), "subquestions": len(subs),
+                                            "group_keys": sorted(group.keys())}))
+                for text in ("description", "resolution_criteria", "fine_print"):
+                    body = group.get(text) or (subs[0].get(text) if subs else "") or ""
+                    print(f"  {text}: " + " ".join(body.split())[:(2500 if n < 12 else 300)])
+                for sub in subs:
+                    print("  SUB " + json.dumps({k: sub.get(k) for k in keep}))
+        return 0
 
     if args.check:
         site = Metaculus()
