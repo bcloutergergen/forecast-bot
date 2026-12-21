@@ -80,3 +80,16 @@ class DescribeTest(unittest.TestCase):
         with mock.patch.object(clients, "_call", return_value=page):
             line = site.describe("bot-testing-area")
         self.assertIn("1 open posts, 1 questions to forecast", line)
+
+
+class StateTest(unittest.TestCase):
+    def test_done_record_round_trip(self):
+        import os
+        import tempfile
+        from forecast_bot import run
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state", "forecast.txt")
+            self.assertEqual(run.load_done(path), set())
+            run.mark_done(path, 12)
+            run.mark_done(path, 34)
+            self.assertEqual(run.load_done(path), {12, 34})

@@ -31,7 +31,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news
-      - run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.check == 'true' && '--check' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
+      - name: forecast
+        timeout-minutes: 24
+        run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.check == 'true' && '--check' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
         env:
           PYTHONUNBUFFERED: "1"
           # the second name is the secret as it was first saved in this repository
@@ -45,17 +47,19 @@ jobs:
           FREE_MODEL: ${{ vars.FREE_MODEL || 'z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free' }}
           FORECASTERS: ${{ vars.FORECASTERS }}
           CRITIC: ${{ vars.CRITIC }}
-      # GitHub switches off scheduled runs in a repository with no activity for 60 days.
-      # A season lasts about four months, so the bot records a heartbeat once a week.
-      - name: keep the schedule alive
-        if: github.event_name == 'schedule'
+      # The bot may forecast each question once only. It records what it has forecast in
+      # state/forecast.txt, and this step saves that record back to the repository. The commit
+      # also keeps the schedule alive: GitHub switches off scheduled runs in a repository with
+      # no activity for 60 days, so on scheduled runs a weekly heartbeat is written as well.
+      - name: save the record of forecasts
+        if: always()
         run: |
-          week="$(date -u +%G-W%V)"
-          if [ "$(cat heartbeat.txt 2>/dev/null)" != "$week" ]; then
-            echo "$week" > heartbeat.txt
-            git config user.name "forecast-bot"
-            git config user.email "forecast-bot@users.noreply.github.com"
-            git add heartbeat.txt
-            git commit -m "heartbeat $week"
-            git push
+          if [ "${{ github.event_name }}" = "schedule" ]; then date -u +%G-W%V > heartbeat.txt; fi
+          git config user.name "forecast-bot"
+          git config user.email "forecast-bot@users.noreply.github.com"
+          git add -A state heartbeat.txt 2>/dev/null || git add -A state 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "record forecasts"
+            git pull -q --rebase origin main
+            git push -q origin HEAD:main
           fi

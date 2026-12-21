@@ -19,6 +19,20 @@ from .news import headlines
 from .pipeline import SUPPORTED, forecast_question
 
 
+def load_done(path: str) -> set[int]:
+    try:
+        with open(path) as fh:
+            return {int(line) for line in fh.read().split() if line.strip().isdigit()}
+    except OSError:
+        return set()
+
+
+def mark_done(path: str, question_id: int) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a") as fh:                         # written at once, so a run cut short still keeps it
+        fh.write(f"{question_id}\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tournaments", required=True, help="comma separated ids or slugs")
@@ -29,6 +43,8 @@ def main(argv=None) -> int:
                     default=os.environ.get("CRITIC") == "0" or (free_only and os.environ.get("CRITIC") != "1"),
                     help="one model call per forecaster instead of three, for free model tiers with small daily limits")
     ap.add_argument("--max-questions", type=int, default=25, help="per run, so one run fits its time limit")
+    ap.add_argument("--state", default="state/forecast.txt",
+                    help="file listing the ids of questions already forecast; the workflow commits it")
     ap.add_argument("--minutes", type=float, default=20, help="start no new question after this long")
     ap.add_argument("--check", action="store_true",
                     help="only test the Metaculus connection and list what is open; needs no model key")
@@ -41,6 +57,7 @@ def main(argv=None) -> int:
             sample = site.open_questions(name)[:1]
             if sample:
                 print(f"news for: {sample[0].title[:80]}\n{headlines(sample[0].title, limit=5)}")
+        print(f"questions this bot has on record as forecast: {len(load_done(args.state))}")
         routes = [k for k in ("LLM_API_KEY", "FREE_API_KEY") if os.environ.get(k)]
         print(f"model keys present: {routes or 'none'}")
         base = (os.environ.get("FREE_BASE_URL") or os.environ.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1")
@@ -80,11 +97,12 @@ def main(argv=None) -> int:
 
     done = skipped = 0
     began = time.time()
+    already = load_done(args.state)
     for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
         for q in site.open_questions(name):
             if done + skipped >= args.max_questions or time.time() - began > args.minutes * 60:
                 break
-            if q.type not in SUPPORTED:
+            if q.type not in SUPPORTED or q.id in already:      # one forecast per question, ever
                 continue
             try:
                 result = forecast_question(q, ask, research, today, n_forecasters=args.forecasters,
@@ -93,6 +111,8 @@ def main(argv=None) -> int:
                 print(f"[{name}/{q.id}] {q.type}: {q.title[:70]} -> {shown} ({result.used} usable)", flush=True)
                 if args.submit:
                     site.submit(q, result.forecast, result.comment)
+                    mark_done(args.state, q.id)
+                    already.add(q.id)
                 done += 1
             except Exception as err:        # skip the question, never post a doubtful forecast
                 skipped += 1
