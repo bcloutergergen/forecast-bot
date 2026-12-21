@@ -13,6 +13,9 @@ on:
       dump:
         description: "true = only print the tournament's questions as the site returns them"
         default: "false"
+      backtest:
+        description: "true = replay a finished market round against its results, post nothing"
+        default: "false"
       limit:
         description: "most questions to forecast in a manual run"
         default: "25"
@@ -36,7 +39,7 @@ jobs:
       - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news
       - name: forecast
         timeout-minutes: 24
-        run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
+        run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || inputs.backtest == 'true' && '--backtest' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
         env:
           PYTHONUNBUFFERED: "1"
           # the second name is the secret as it was first saved in this repository

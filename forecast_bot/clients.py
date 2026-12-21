@@ -30,7 +30,7 @@ def _call(url: str, headers: dict, payload=None, timeout: int = 120):
     return json.loads(body) if body else {}
 
 
-def questions_from_post(post: dict) -> list[Question]:
+def questions_from_post(post: dict, any_status: bool = False) -> list[Question]:
     """Turn one post (single question or a group) into Question objects. Skips what is already forecast."""
     raw = []
     if post.get("question"):
@@ -45,10 +45,11 @@ def questions_from_post(post: dict) -> list[Question]:
         raw.append((merged, post))
     out = []
     for q, post in raw:
-        if q.get("status", "open") != "open":
-            continue
-        if ((q.get("my_forecasts") or {}).get("latest") or {}).get("forecast_values"):
-            continue
+        if not any_status:
+            if q.get("status", "open") != "open":
+                continue
+            if ((q.get("my_forecasts") or {}).get("latest") or {}).get("forecast_values"):
+                continue
         scaling = q.get("scaling") or {}
         outcomes = scaling.get("inbound_outcome_count") or q.get("inbound_outcome_count")
         out.append(Question(
@@ -59,7 +60,10 @@ def questions_from_post(post: dict) -> list[Question]:
             zero_point=scaling.get("zero_point"),
             open_lower=bool(scaling.get("open_lower_bound", q.get("open_lower_bound"))),
             open_upper=bool(scaling.get("open_upper_bound", q.get("open_upper_bound"))),
-            unit=q.get("unit") or "", cdf_size=int(outcomes) + 1 if outcomes else 201))
+            unit=q.get("unit") or "", cdf_size=int(outcomes) + 1 if outcomes else 201,
+            label=q.get("label") or "", group_title=post.get("title") or "",
+            close_time=q.get("scheduled_close_time") or "", resolve_time=q.get("scheduled_resolve_time") or "",
+            status=q.get("status") or "open"))
     return out
 
 
@@ -67,12 +71,15 @@ class Metaculus:
     def __init__(self, token: str | None = None):
         self.headers = {"Authorization": f"Token {token or os.environ['METACULUS_TOKEN']}"}
 
-    def open_questions(self, tournament: str, limit: int = 100) -> list[Question]:
+    def open_questions(self, tournament: str, limit: int = 100, any_status: bool = False) -> list[Question]:
         """Open questions in one tournament. A tournament that does not exist yet gives an empty list."""
         out, offset = [], 0
         while True:
-            query = urllib.parse.urlencode({"tournaments": tournament, "statuses": "open", "limit": limit,
-                                            "offset": offset, "with_cp": "false", "include_descriptions": "true"})
+            params = {"tournaments": tournament, "statuses": "open", "limit": limit,
+                      "offset": offset, "with_cp": "false", "include_descriptions": "true"}
+            if any_status:
+                del params["statuses"]
+            query = urllib.parse.urlencode(params)
             try:
                 page = _call(f"{METACULUS}/posts/?{query}", self.headers)
             except urllib.error.HTTPError as err:
@@ -81,7 +88,7 @@ class Metaculus:
                 raise
             posts = page.get("results", [])
             for post in posts:
-                out.extend(questions_from_post(post))
+                out.extend(questions_from_post(post, any_status))
             if len(posts) < limit or not page.get("next"):
                 return out
             offset += limit
@@ -114,6 +121,8 @@ class Metaculus:
         key = {"binary": "probability_yes", "multiple_choice": "probability_yes_per_category"}.get(q.type, "continuous_cdf")
         entry[key] = forecast
         _call(f"{METACULUS}/questions/forecast/", self.headers, [entry])
+        if not comment:
+            return
         try:        # the rules ask for a reasoning comment; a failed comment must not lose the forecast
             _call(f"{METACULUS}/comments/create/", self.headers,
                   {"text": comment, "parent": None, "included_forecast": True, "is_private": True, "on_post": q.post_id})

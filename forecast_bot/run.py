@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import sys
 import time
 
 from .clients import GEMINI_MODELS, GEMINI_OPENAI, Metaculus, free_models, gemini_search, make_llm
+from . import core, market
 from .news import headlines
 from .pipeline import SUPPORTED, forecast_question
 
@@ -39,6 +41,96 @@ def mark_done(path: str, question_id: int) -> None:
         fh.write(f"{question_id}\n")
 
 
+MARKET_NOTE = ("Statistical forecast, no human in the loop: the spread of outcomes over past windows of the same "
+               "length, scaled to recent volatility and centred on no change, from Yahoo Finance and FRED daily "
+               "data. Updated automatically until the question closes. Code is public in the bot's repository.")
+
+
+def _when(text: str) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+
+
+def market_due(last: str | None, close: dt.datetime | None, now: dt.datetime) -> bool:
+    """Forecast a market question when it is new, twice a day after that, and often in its last hours."""
+    seen = _when(last or "")
+    if seen is None:
+        return True
+    age = (now - seen).total_seconds() / 3600
+    if close is not None and 0 <= (close - now).total_seconds() / 3600 <= 8:
+        return age >= 1.5
+    return age >= 11.5
+
+
+def run_market(site, name: str, submit: bool, state_path: str, now: dt.datetime, prices=None) -> tuple[int, int]:
+    """Forecast the open Market Pulse subquestions the bot covers. Returns (forecast, left alone)."""
+    try:
+        with open(state_path) as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        state = {}
+    prices = prices or market.Prices()
+    done = left = 0
+    for q in site.open_questions(name):
+        close, resolve = _when(q.close_time), _when(q.resolve_time)
+        if q.type not in ("numeric", "discrete") or resolve is None or q.range_min is None or q.range_max is None:
+            left += 1
+            continue
+        if not market_due(state.get(str(q.id)), close, now):
+            continue
+        try:
+            samples = market.samples_for(q.group_title, q.label, resolve.date(), prices, now.date())
+            if samples is None:
+                left += 1
+                continue
+            cdf = market.cdf_from_samples(samples, q.range_min, q.range_max, q.open_lower, q.open_upper, q.cdf_size)
+            problems = core.check_cdf(cdf, q.open_lower, q.open_upper, q.cdf_size)
+            if problems:
+                raise ValueError("unsafe CDF: " + ", ".join(problems))
+            marks = ", ".join(f"{v:.3g}" for v in market.quantiles(samples))
+            print(f"[{name}/{q.id}] {q.group_title[:50]} | {q.label}: 5/25/50/75/95% = {marks}", flush=True)
+            if submit:
+                first = str(q.id) not in state
+                site.submit(q, cdf, MARKET_NOTE + f"\n\n5/25/50/75/95% points: {marks}" if first else "")
+                state[str(q.id)] = now.isoformat(timespec="minutes")
+                os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
+                with open(state_path, "w") as fh:
+                    json.dump(state, fh, indent=0, sort_keys=True)
+            done += 1
+        except Exception as err:
+            left += 1
+            print(f"[{name}/{q.id}] {q.label} skipped: {str(err)[:200]}", flush=True)
+    return done, left
+
+
+def backtest(site, name: str) -> None:
+    """Replay a finished round: forecast each subquestion from the data of the day before it closed."""
+    prices, gains = market.Prices(), []
+    for q in sorted(site.open_questions(name, any_status=True), key=lambda q: (q.group_title, q.close_time)):
+        close, resolve = _when(q.close_time), _when(q.resolve_time)
+        if resolve is None or close is None or q.range_min is None or market.kind_of(q.group_title) is None:
+            continue
+        try:
+            as_of = close.date() - dt.timedelta(days=1)
+            samples = market.samples_for(q.group_title, q.label, resolve.date(), prices, as_of)
+            cdf = market.cdf_from_samples(samples, q.range_min, q.range_max, q.open_lower, q.open_upper, q.cdf_size)
+            bad = core.check_cdf(cdf, q.open_lower, q.open_upper, q.cdf_size)
+            actual = market.realised(q.group_title, q.label, resolve.date(), prices) if resolve.date() <= dt.date.today() else None
+            gain = market.density_gain(cdf, q.range_min, q.range_max, actual) if actual is not None else None
+            if gain is not None:
+                gains.append(gain)
+            marks = ", ".join(f"{v:.3g}" for v in market.quantiles(samples))
+            print(f"BT {q.group_title[:34]} | {q.label[:16]} | as of {as_of} | {marks} | actual "
+                  f"{'n/a' if actual is None else format(actual, '.4g')} | gain {'n/a' if gain is None else format(gain, '.2f')}"
+                  f"{' | CDF PROBLEM ' + str(bad) if bad else ''}", flush=True)
+        except Exception as err:
+            print(f"BT {q.group_title[:34]} | {q.label[:16]} failed: {str(err)[:200]}", flush=True)
+    if gains:
+        print(f"BT mean gain over a flat forecast: {sum(gains) / len(gains):.3f} on {len(gains)} resolved subquestions")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tournaments", required=True, help="comma separated ids or slugs")
@@ -54,6 +146,8 @@ def main(argv=None) -> int:
     ap.add_argument("--state", default="state/forecast.txt",
                     help="file listing the ids of questions already forecast; the workflow commits it")
     ap.add_argument("--minutes", type=float, default=20, help="start no new question after this long")
+    ap.add_argument("--backtest", action="store_true", help="replay a finished market round, post nothing")
+    ap.add_argument("--market-state", default="state/market.json")
     ap.add_argument("--dump", action="store_true", help="print a tournament's questions as the site returns them")
     ap.add_argument("--check", action="store_true",
                     help="only test the Metaculus connection and list what is open; needs no model key")
@@ -93,6 +187,25 @@ def main(argv=None) -> int:
                 for sub in subs:
                     print("  SUB " + json.dumps({k: sub.get(k) for k in keep}))
         return 0
+
+    if args.backtest:
+        site = Metaculus()
+        for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
+            backtest(site, name)
+        return 0
+
+    names = [t.strip() for t in args.tournaments.split(",") if t.strip()]
+    market_names = [n for n in names if n.startswith("market-pulse")]
+    if market_names and not args.check:                 # price-history forecasts: no model needed
+        site = Metaculus()
+        now = dt.datetime.now(dt.timezone.utc)
+        for name in market_names:
+            made, left = run_market(site, name, args.submit, args.market_state, now)
+            print(f"{name}: forecast {made}, left alone {left}")
+        names = [n for n in names if n not in market_names]
+        if not names:
+            return 0
+        args.tournaments = ",".join(names)
 
     if args.check:
         site = Metaculus()

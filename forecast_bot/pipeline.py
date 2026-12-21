@@ -30,6 +30,11 @@ class Question:
     open_upper: bool = False
     unit: str = ""
     cdf_size: int = 201            # 201 for numeric; outcomes + 1 for discrete
+    label: str = ""                # a subquestion's own name inside a group, such as "Dec 21 - Jan 1"
+    group_title: str = ""
+    close_time: str = ""
+    resolve_time: str = ""
+    status: str = "open"
 
 
 @dataclass
