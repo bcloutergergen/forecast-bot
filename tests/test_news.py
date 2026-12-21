@@ -44,16 +44,16 @@ class NewsTest(unittest.TestCase):
 
 class FreeModelsTest(unittest.TestCase):
     LISTING = {"data": [
-        {"id": "a/big-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 30},
-        {"id": "a/older-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 10},
-        {"id": "b/chat-mini-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 40},
+        {"id": "a/big:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 30},
+        {"id": "a/older:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 10},
+        {"id": "b/chat-mini:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 128000, "created": 40},
         {"id": "c/paid", "pricing": {"prompt": "0.000001", "completion": "0.000002"}, "context_length": 128000, "created": 50},
-        {"id": "d/good-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 64000, "created": 20},
-        {"id": "e/short-free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 8000, "created": 60},
+        {"id": "d/good:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 64000, "created": 20},
+        {"id": "e/short:free", "pricing": {"prompt": "0", "completion": "0"}, "context_length": 8000, "created": 60},
     ]}
 
     def test_picks_free_large_models_one_per_maker(self):
-        self.assertEqual(clients.pick_free_models(self.LISTING), ["a/big-free", "d/good-free"])
+        self.assertEqual(clients.pick_free_models(self.LISTING), ["a/big:free", "d/good:free"])
 
     def test_rotation_and_retry_after_429(self):
         import urllib.error

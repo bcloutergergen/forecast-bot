@@ -121,8 +121,8 @@ class Metaculus:
             print(f"[{q.id}] forecast posted but comment failed: {err}")
 
 
-SMALL = ("nano", "mini", "small", "tiny", "lite", "-1b", "-2b", "-3b", "-4b", "-7b", "-8b", "-9b", "-12b",
-         "guard", "vision", "embed", "coder", "code")
+SMALL = ("nano", "mini", "small", "tiny", "lite", "fast", "lightning", "-1b", "-2b", "-3b", "-4b", "-7b", "-8b",
+         "-9b", "-12b", "1.7b", "guard", "vision", "-vl", "omni", "embed", "coder", "code", "toolcall", "lyria")
 
 
 def pick_free_models(listing: dict, limit: int = 4) -> list[str]:
@@ -139,6 +139,8 @@ def pick_free_models(listing: dict, limit: int = 4) -> list[str]:
         if not mid or str(price.get("prompt")) not in ("0", "0.0") or str(price.get("completion")) not in ("0", "0.0"):
             continue
         low = mid.lower()
+        if not low.endswith(":free") or low.startswith("~"):       # aliases and non-chat freebies
+            continue
         if any(tag in low for tag in SMALL) or (m.get("context_length") or 0) < 30000:
             continue
         outputs = ((m.get("architecture") or {}).get("output_modalities")) or ["text"]
@@ -185,7 +187,7 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
         free_base = (env.get("FREE_BASE_URL") or base).rstrip("/")
         if env.get("FREE_API_KEY"):
             names = [m.strip() for m in env.get("FREE_MODEL", "").split(",") if m.strip()]
-            for name in free_models(free_base):
+            for name in free_models(free_base) + ["openrouter/free"]:   # the last is the service's own free router
                 if name not in names:
                     names.append(name)
             routes += [(free_base, env["FREE_API_KEY"], m) for m in names]

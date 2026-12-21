@@ -37,7 +37,8 @@ jobs:
           LLM_MODEL: ${{ vars.LLM_MODEL }}
           RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
           FREE_API_KEY: ${{ secrets.FREE_API_KEY }}            # optional personal key for free models
-          FREE_MODEL: ${{ vars.FREE_MODEL }}
+          # tried in turn; the bot also reads the live list of free models, so stale names only cost a retry
+          FREE_MODEL: ${{ vars.FREE_MODEL || 'z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free' }}
           FORECASTERS: ${{ vars.FORECASTERS }}
           CRITIC: ${{ vars.CRITIC }}
       # GitHub switches off scheduled runs in a repository with no activity for 60 days.
