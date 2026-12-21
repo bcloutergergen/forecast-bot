@@ -30,7 +30,8 @@ jobs:
       - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients
       - run: python -m forecast_bot.run --tournaments "${{ inputs.tournaments || vars.TOURNAMENTS || 'minibench,spring-futureeval-2027,summer-futureeval-2027' }}" ${{ inputs.check == 'true' && '--check' || '--submit' }}
         env:
-          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          # the second name is the secret as it was first saved in this repository
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN || secrets.METACULUS_TOKEKN }}
           LLM_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}      # the key Metaculus issues with donated credits
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
