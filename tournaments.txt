@@ -1,2 +1,5 @@
 # Contests the scheduled runs forecast, comma separated on one line. Names that do not exist yet are skipped.
-# Nothing is switched on yet.
+# Market Pulse (price-history forecasts, no model needed) is on for the 2027 rounds; the names follow the
+# pattern of market-pulse-26q4. To add the FutureEval contests, which need a model key, append for example:
+# ,minibench,spring-futureeval-2027
+market-pulse-27q1,market-pulse-27q2,market-pulse-27q3,market-pulse-27q4
