@@ -121,6 +121,19 @@ class Metaculus:
             print(f"[{q.id}] forecast posted but comment failed: {err}")
 
 
+GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_OPENAI = GEMINI + "/openai"
+GEMINI_MODELS = "gemini-3.5-flash,gemini-2.5-pro,gemini-2.5-flash"     # free-tier text models on Google's price list, Dec 2026
+
+
+def gemini_search(key: str, prompt: str, model: str = "gemini-2.5-flash", timeout: int = 120) -> str:
+    """One answer grounded in Google Search, through Gemini's own API. Free tier: some hundreds a day."""
+    reply = _call(f"{GEMINI}/models/{model}:generateContent", {"x-goog-api-key": key},
+                  {"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]}, timeout=timeout)
+    parts = ((reply.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+    return "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
+
+
 SMALL = ("nano", "mini", "small", "tiny", "lite", "fast", "lightning", "-1b", "-2b", "-3b", "-4b", "-7b", "-8b",
          "-9b", "-12b", "1.7b", "guard", "vision", "-vl", "omni", "embed", "coder", "code", "toolcall", "lyria")
 
@@ -185,6 +198,9 @@ def make_llm(routes: list[tuple[str, str, str]] | None = None, rotate: bool | No
         routes = [(base, env["LLM_API_KEY"], m.strip()) for m in env.get("LLM_MODEL", "").split(",")
                   if m.strip() and env.get("LLM_API_KEY")] if env.get("LLM_API_KEY") else []
         paid = len(routes)
+        if env.get("GEMINI_API_KEY"):                  # Google's own free tier: stronger and faster than free routers
+            names = [m.strip() for m in (env.get("GEMINI_MODEL") or GEMINI_MODELS).split(",") if m.strip()]
+            routes += [(GEMINI_OPENAI, env["GEMINI_API_KEY"], m) for m in names]
         free_base = (env.get("FREE_BASE_URL") or base).rstrip("/")
         if env.get("FREE_API_KEY"):
             names = [m.strip() for m in env.get("FREE_MODEL", "").split(",") if m.strip()]

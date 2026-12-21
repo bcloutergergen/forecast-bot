@@ -14,9 +14,15 @@ import os
 import sys
 import time
 
-from .clients import Metaculus, free_models, make_llm
+from .clients import GEMINI_MODELS, GEMINI_OPENAI, Metaculus, free_models, gemini_search, make_llm
 from .news import headlines
 from .pipeline import SUPPORTED, forecast_question
+
+
+SEARCH_ASK = ("Today is {today}. Search the web and report what matters for forecasting this question: the "
+              "current state of play with dates and figures, scheduled events before it resolves, and how often "
+              "similar things have happened. Say plainly what you could not find. Do not give a forecast.\n\n"
+              "Question: {title}\nResolution criteria: {criteria}")
 
 
 def load_done(path: str) -> set[int]:
@@ -38,7 +44,9 @@ def main(argv=None) -> int:
     ap.add_argument("--tournaments", required=True, help="comma separated ids or slugs")
     ap.add_argument("--submit", action="store_true")
     free_only = not os.environ.get("LLM_API_KEY")       # free tiers allow only a few dozen calls a day
-    ap.add_argument("--forecasters", type=int, default=int(os.environ.get("FORECASTERS") or (2 if free_only else 5)))
+    gemini_key = os.environ.get("GEMINI_API_KEY", "")
+    usual = 5 if not free_only else 3 if gemini_key else 2
+    ap.add_argument("--forecasters", type=int, default=int(os.environ.get("FORECASTERS") or usual))
     ap.add_argument("--no-critic", action="store_true",
                     default=os.environ.get("CRITIC") == "0" or (free_only and os.environ.get("CRITIC") != "1"),
                     help="one model call per forecaster instead of three, for free model tiers with small daily limits")
@@ -58,7 +66,19 @@ def main(argv=None) -> int:
             if sample:
                 print(f"news for: {sample[0].title[:80]}\n{headlines(sample[0].title, limit=5)}")
         print(f"questions this bot has on record as forecast: {len(load_done(args.state))}")
-        routes = [k for k in ("LLM_API_KEY", "FREE_API_KEY") if os.environ.get(k)]
+        routes = [k for k in ("LLM_API_KEY", "GEMINI_API_KEY", "FREE_API_KEY") if os.environ.get(k)]
+        if os.environ.get("GEMINI_API_KEY"):            # one tiny call each, so a wrong key or model name shows here
+            key = os.environ["GEMINI_API_KEY"]
+            for model in (os.environ.get("GEMINI_MODEL") or GEMINI_MODELS).split(","):
+                try:
+                    text = make_llm([(GEMINI_OPENAI, key, model.strip())], pause=lambda s: None, timeout=60)("Reply with the word ready.")
+                    print(f"gemini {model.strip()}: ok ({text.strip()[:20]!r})")
+                except Exception as err:
+                    print(f"gemini {model.strip()}: {str(err)[:200]}")
+            try:
+                print(f"gemini web search: ok ({len(gemini_search(key, 'What is the most recent rate decision by the Bank of Canada? One sentence.'))} characters)")
+            except Exception as err:
+                print(f"gemini web search: {str(err)[:200]}")
         print(f"model keys present: {routes or 'none'}")
         base = (os.environ.get("FREE_BASE_URL") or os.environ.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1")
         print(f"free models the bot would pick: {free_models(base)}")
@@ -89,6 +109,15 @@ def main(argv=None) -> int:
 
     def research(q):
         notes = headlines(q.title)                      # free, no model call
+        if gemini_key:
+            try:
+                found = gemini_search(gemini_key, SEARCH_ASK.format(today=today, title=q.title,
+                                                                    criteria=q.resolution_criteria[:3000]),
+                                      os.environ.get("GEMINI_SEARCH_MODEL") or "gemini-2.5-flash")
+                if found:
+                    notes += "\n\nNotes from a web search made today:\n" + found[:6000]
+            except Exception as err:
+                print(f"  web search failed: {str(err)[:160]}", flush=True)
         if search_model and os.environ.get("LLM_API_KEY"):
             notes += "\n\nNotes from a model with web search:\n" + ask_research(
                 "List the most relevant recent facts, base rates and scheduled events for this forecasting "

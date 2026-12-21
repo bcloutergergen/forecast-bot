@@ -42,6 +42,8 @@ jobs:
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
           RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}          # optional: Google AI Studio's free tier
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           FREE_API_KEY: ${{ secrets.FREE_API_KEY }}            # optional personal key for free models
           # tried in turn; the bot also reads the live list of free models, so stale names only cost a retry
           FREE_MODEL: ${{ vars.FREE_MODEL || 'z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free' }}

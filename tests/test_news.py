@@ -94,3 +94,26 @@ class FreeModelsTest(unittest.TestCase):
                               critic=False, parallel=True)
         self.assertEqual(r.used, 3)
         self.assertAlmostEqual(r.forecast, 0.3)
+
+
+class GeminiTest(unittest.TestCase):
+    def test_search_reads_the_text_parts(self):
+        reply = {"candidates": [{"content": {"parts": [{"text": "The rate is 2%."}, {"other": 1}, {"text": "Next meeting Jan 20."}]}}]}
+        with mock.patch.object(clients, "_call", return_value=reply) as call:
+            text = clients.gemini_search("k", "q")
+        self.assertEqual(text, "The rate is 2%.\nNext meeting Jan 20.")
+        self.assertIn("google_search", call.call_args[0][2]["tools"][0])
+        self.assertEqual(call.call_args[0][1], {"x-goog-api-key": "k"})
+
+    def test_gemini_routes_come_before_the_free_router(self):
+        env = {"GEMINI_API_KEY": "g", "FREE_API_KEY": "f", "FREE_MODEL": "x:free"}
+        seen = []
+
+        def call(url, headers, payload=None, timeout=0):
+            if url.endswith("/models"):
+                return {"data": []}
+            seen.append((url, payload["model"]))
+            return {"choices": [{"message": {"content": "ok"}}]}
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(clients, "_call", side_effect=call):
+            clients.make_llm(pause=lambda s: None)("x")
+        self.assertEqual(seen[0], (clients.GEMINI_OPENAI + "/chat/completions", "gemini-3.5-flash"))
