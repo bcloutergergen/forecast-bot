@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       step:
-        description: "check, peek, evaluate, submit or status"
+        description: "check, competitions, peek, evaluate, submit or status"
         default: "check"
       project:
         description: "project name on CrunchDAO"
@@ -21,6 +21,9 @@ on:
         default: ""
       message:
         description: "note for the submission"
+        default: ""
+      names:
+        description: "competitions to show (competitions only; space separated)"
         default: ""
 
 permissions:
@@ -44,6 +47,7 @@ jobs:
       TRAIN_FREQUENCY: ${{ inputs.train_frequency }}
       RUN_ID: ${{ inputs.run_id }}
       MESSAGE: ${{ inputs.message }}
+      NAMES: ${{ inputs.names }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -24,6 +24,11 @@ setup() {  # $@ = extra flags
 }
 
 case "$STEP" in
+  competitions)
+    say "open competitions"; crunch competition list --status OPEN || crunch competition list || true
+    for name in ${NAMES:-}; do say "competition $name"; crunch competition show "$name" || true; done
+    echo "RESULT: competitions finished"
+    ;;
   check)
     say "setup without data"
     setup --no-data --no-model || { echo "RESULT: setup failed"; exit 4; }
