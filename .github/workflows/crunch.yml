@@ -1,0 +1,55 @@
+name: crunch
+
+# Started by hand only. Sends the CrunchDAO entry in and reads how it stands.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "check, peek, evaluate, submit or status"
+        default: "check"
+      project:
+        description: "project name on CrunchDAO"
+        default: "@first"
+      runtime:
+        description: "runtime for a new run (submit only; empty = no run)"
+        default: ""
+      train_frequency:
+        description: "train every N moons (0 = only the first)"
+        default: "0"
+      run_id:
+        description: "run to show (status only)"
+        default: ""
+      message:
+        description: "note for the submission"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crunch
+  cancel-in-progress: false
+
+jobs:
+  crunch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      CRUNCH_API_KEY: ${{ secrets.CRUNCH_API_KEY }}
+      CRUNCH_HIDE_TIPS: "1"
+      PYTHONUNBUFFERED: "1"
+      STEP: ${{ inputs.step }}
+      PROJECT: ${{ inputs.project }}
+      RUNTIME: ${{ inputs.runtime }}
+      TRAIN_FREQUENCY: ${{ inputs.train_frequency }}
+      RUN_ID: ${{ inputs.run_id }}
+      MESSAGE: ${{ inputs.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install
+        run: python -m pip install --quiet crunch-cli==14.3.1 numpy pandas pyarrow
+      - name: run
+        run: bash crunch_entry/run.sh
