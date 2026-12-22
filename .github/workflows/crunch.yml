@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      CRUNCH_API_KEY: ${{ secrets.CRUNCH_API_KEY }}
+      CRUNCH_API_KEY: ${{ secrets.CRUNCH_API_KEY || secrets.CRUNCH_KEY || secrets.CRUNCH_APIKEY || secrets.CRUNCHDAO_API_KEY || secrets.CRUNCHDAO_KEY || secrets.CRUNCH_TOKEN }}
       CRUNCH_HIDE_TIPS: "1"
       PYTHONUNBUFFERED: "1"
       STEP: ${{ inputs.step }}
