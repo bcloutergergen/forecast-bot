@@ -74,7 +74,8 @@ case "$STEP" in
       say "run $RUN_ID"; crunch run show "$RUN_ID" || true
       say "logs"; crunch run logs --tail 150 "$RUN_ID" || true
     fi
-    say "leaderboard"; crunch leaderboard --around 3 || true
+    say "leaderboard top"; crunch leaderboard --top 15 || true
+    say "leaderboard around"; crunch leaderboard --around 3 || true
     echo "RESULT: status finished"
     ;;
   *)
