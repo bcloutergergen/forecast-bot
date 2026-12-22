@@ -1,18 +1,20 @@
 """Entry for CrunchDAO's weekly stock-ranking contest (DataCrunch Equity Market Neutral #2).
 
-Ridge regression on the given features plus fixed random nonlinear features. Older weeks count less.
-The penalty is chosen on the most recent year of data, held out in time. Only running sums are kept,
-so memory stays small however long the history is. Deterministic; needs numpy and pandas only.
+Ridge regression on the given features plus fixed random nonlinear features. Every week counts alike.
+The penalty is fixed: a walk-forward check on the contest's data (260 weeks, refit every 26) found
+no gain from weighting recent weeks more or from other penalties. A held-out year is still scored
+and printed as a health check. Only running sums are kept, so memory stays small however long the
+history is. Deterministic; needs numpy and pandas only.
 """
 import os
 
 import numpy as np
 import pandas as pd
 
-HALF_LIFE = 260          # weeks after which an observation counts half
-HOLDOUT = 52             # latest weeks used to choose the penalty
+HALF_LIFE = 0            # weeks after which an observation counts half; 0 = every week counts alike
+HOLDOUT = 52             # latest weeks scored as a health check
 N_RANDOM = 600           # random nonlinear features
-PENALTIES = (0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0)
+PENALTIES = (1.0,)
 SEED = 7
 
 
@@ -80,7 +82,7 @@ def train(X_train, y_train, model_directory_path, loop_moon, embargo):
             continue
         x = design(part[cols].to_numpy(), weights, shift)[known]
         y = standard_target(y[known])
-        w = 0.5 ** ((moons[-1] - moon) / HALF_LIFE) / len(y)       # every week counts alike, newer more
+        w = (0.5 ** ((moons[-1] - moon) / HALF_LIFE) if HALF_LIFE else 1.0) / len(y)
         if moon < split:
             if moon < split - embargo:                             # keep the choice of penalty honest
                 gram += w * (x.T @ x)
