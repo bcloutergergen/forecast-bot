@@ -80,3 +80,33 @@ class MarketTest(unittest.TestCase):
         late = dt.datetime(2027, 1, 11, 3, 37, tzinfo=dt.timezone.utc)
         self.assertTrue(run.market_due("2027-01-11T01:37+00:00", close, late))
         self.assertFalse(run.market_due("2027-01-11T03:07+00:00", close, late))
+
+    def test_run_market_posts_once_and_reports_errors(self):
+        import tempfile
+        from forecast_bot.pipeline import Question
+        rows = series(0.012)
+        now = dt.datetime.combine(rows[-1][0], dt.time(12), tzinfo=dt.timezone.utc)
+        end = rows[-1][0] + dt.timedelta(days=14)
+        start = end - dt.timedelta(days=11)
+        q = Question(id=7, post_id=1, type="numeric", title="t", range_min=-10, range_max=10, open_lower=True, open_upper=True,
+                     label=f"{start:%b} {start.day} - {end:%b} {end.day}",
+                     group_title="How much will Gold Futures total price returns exceed S&P 500 Futures in these biweekly periods of Q1 2027?",
+                     close_time=(now + dt.timedelta(days=3)).isoformat(), resolve_time=dt.datetime.combine(end, dt.time(21), tzinfo=dt.timezone.utc).isoformat())
+
+        class Site:
+            sent = []
+            def open_questions(self, name): return [q]
+            def submit(self, q, cdf, comment): self.sent.append((q.id, len(cdf), bool(comment)))
+
+        class Good:
+            def rows(self, name): return rows if name.startswith("GC") else series(0.009, seed=2)
+
+        class Bad:
+            def rows(self, name): raise RuntimeError("no data")
+        with tempfile.TemporaryDirectory() as tmp:
+            path, errors = tmp + "/market.json", []
+            self.assertEqual(run.run_market(Site(), "m", True, path, now, Bad(), errors), (0, 1))
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(run.run_market(Site(), "m", True, path, now, Good()), (1, 0))
+            self.assertEqual(run.run_market(Site(), "m", True, path, now, Good()), (0, 0))
+        self.assertEqual(Site.sent, [(7, 201, True)])

@@ -1,7 +1,7 @@
 name: forecast
 on:
   schedule:
-    - cron: "13,43 * * * *"     # twice an hour; some questions close within hours of opening
+    - cron: "4,19,34,49 * * * *"  # GitHub starts only some of these (2 of 26 on the first day), so ask often
   workflow_dispatch:
     inputs:
       tournaments:

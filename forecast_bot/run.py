@@ -64,7 +64,8 @@ def market_due(last: str | None, close: dt.datetime | None, now: dt.datetime) ->
     return age >= 11.5
 
 
-def run_market(site, name: str, submit: bool, state_path: str, now: dt.datetime, prices=None) -> tuple[int, int]:
+def run_market(site, name: str, submit: bool, state_path: str, now: dt.datetime, prices=None,
+               errors: list | None = None) -> tuple[int, int]:
     """Forecast the open Market Pulse subquestions the bot covers. Returns (forecast, left alone)."""
     try:
         with open(state_path) as fh:
@@ -105,6 +106,8 @@ def run_market(site, name: str, submit: bool, state_path: str, now: dt.datetime,
             done += 1
         except Exception as err:
             left += 1
+            if errors is not None:
+                errors.append(str(err)[:200])
             print(f"[{name}/{q.id}] {q.label} skipped: {str(err)[:200]}", flush=True)
     return done, left
 
@@ -203,9 +206,15 @@ def main(argv=None) -> int:
     if market_names and not args.check:                 # price-history forecasts: no model needed
         site = Metaculus()
         now = dt.datetime.now(dt.timezone.utc)
+        failed = False
         for name in market_names:
-            made, left = run_market(site, name, args.submit, args.market_state, now)
+            errors: list[str] = []
+            made, left = run_market(site, name, args.submit, args.market_state, now, errors=errors)
             print(f"{name}: forecast {made}, left alone {left}")
+            failed = failed or (bool(errors) and made == 0)
+        if failed:                                      # a red run is the only sign of trouble nobody has to look for
+            print("open market questions could not be forecast; marking this run as failed")
+            return 1
         names = [n for n in names if n not in market_names]
         if not names:
             return 0
