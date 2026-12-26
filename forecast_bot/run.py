@@ -46,6 +46,11 @@ MARKET_NOTE = ("Statistical forecast, no human in the loop: the spread of outcom
                "data. Updated automatically until the question closes. Code is public in the bot's repository.")
 
 
+def closing_first(questions):
+    """Questions in the order they close, so the ones about to shut are not missed."""
+    return sorted(questions, key=lambda q: q.close_time or "9999")
+
+
 def _when(text: str) -> dt.datetime | None:
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -290,7 +295,7 @@ def main(argv=None) -> int:
     began = time.time()
     already = load_done(args.state)
     for name in [t.strip() for t in args.tournaments.split(",") if t.strip()]:
-        for q in site.open_questions(name):
+        for q in closing_first(site.open_questions(name)):
             if done + skipped >= args.max_questions or time.time() - began > args.minutes * 60:
                 break
             if q.type not in SUPPORTED or q.id in already:      # one forecast per question, ever

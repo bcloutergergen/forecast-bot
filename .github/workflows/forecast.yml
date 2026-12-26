@@ -1,7 +1,7 @@
 name: forecast
 on:
   schedule:
-    - cron: "4,19,34,49 * * * *"  # GitHub starts only some of these (2 of 26 on the first day), so ask often
+    - cron: "4,19,34,49 * * * *"  # GitHub starts only about four of these a day, so ask often
   workflow_dispatch:
     inputs:
       tournaments:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,14 +35,14 @@ jobs:
           python-version: "3.12"
       - run: python -m unittest tests.test_core tests.test_pipeline tests.test_clients tests.test_news tests.test_market
       - name: forecast
-        timeout-minutes: 24
+        timeout-minutes: 92
         run: |
           # Manual runs take the tournaments typed in. Scheduled runs read them from tournaments.txt,
           # so a contest is switched on or off by editing that one file.
           T="${{ inputs.tournaments || vars.TOURNAMENTS }}"
           if [ -z "$T" ]; then T="$(grep -v '^#' tournaments.txt 2>/dev/null | tr -d ' \n')"; fi
           if [ -z "$T" ]; then echo "no tournaments are switched on"; exit 0; fi
-          python -m forecast_bot.run --tournaments "$T" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || inputs.backtest == 'true' && '--backtest' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}"
+          python -m forecast_bot.run --tournaments "$T" ${{ inputs.dump == 'true' && '--dump' || inputs.check == 'true' && '--check' || inputs.backtest == 'true' && '--backtest' || '--submit' }} --max-questions "${{ inputs.limit || '25' }}" --minutes 75
         env:
           PYTHONUNBUFFERED: "1"
           # the second name is the secret as it was first saved in this repository

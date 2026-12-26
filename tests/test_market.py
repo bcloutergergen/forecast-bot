@@ -110,3 +110,11 @@ class MarketTest(unittest.TestCase):
             self.assertEqual(run.run_market(Site(), "m", True, path, now, Good()), (1, 0))
             self.assertEqual(run.run_market(Site(), "m", True, path, now, Good()), (0, 0))
         self.assertEqual(Site.sent, [(7, 201, True)])
+
+
+class ClosingFirst(unittest.TestCase):
+    def test_soonest_to_close_comes_first_and_unknown_last(self):
+        from types import SimpleNamespace as Q
+        from forecast_bot.run import closing_first
+        qs = [Q(id=1, close_time=None), Q(id=2, close_time="2026-12-28T09:00:00Z"), Q(id=3, close_time="2026-12-28T07:00:00Z")]
+        self.assertEqual([q.id for q in closing_first(qs)], [3, 2, 1])
